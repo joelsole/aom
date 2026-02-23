@@ -688,6 +688,27 @@ static size_t read_metadata_hdr_mdcv(AV1Decoder *const pbi, const uint8_t *data,
   return kMdcvPayloadSize;
 }
 
+// On success, returns the number of bytes read from 'data'. On failure, calls 
+// aom_internal_error() and does not return.
+static void read_metadata_user_data_unregistered(
+    AV1Decoder *const pbi, const uint8_t *data, size_t payload_sz,
+    bool has_obu_extension_header) {
+  if (payload_sz < 16) {
+    aom_internal_error(&pbi->error, AOM_CODEC_CORRUPT_FRAME,
+                       "User data unregistered metadata payload too small for "
+                       "UUID (need at least 16 bytes)");
+  }
+  // At least one byte of the payload (including trailing bit) shall not be 0.
+  if (get_last_nonzero_byte_index(data, payload_sz) < 0) {
+    aom_internal_error(&pbi->error, AOM_CODEC_CORRUPT_FRAME,
+                       "User data unregistered metadata: no trailing bits");
+  }
+  alloc_read_metadata(
+      pbi, OBU_METADATA_TYPE_USER_DATA_UNREGISTERED, data, payload_sz,
+      has_obu_extension_header ? AOM_MIF_ANY_FRAME_LAYER_SPECIFIC
+                               : AOM_MIF_ANY_FRAME);
+}
+
 static void scalability_structure(struct aom_read_bit_buffer *rb) {
   const int spatial_layers_cnt_minus_1 = aom_rb_read_literal(rb, 2);
   const int spatial_layer_dimensions_present_flag = aom_rb_read_bit(rb);
@@ -793,9 +814,12 @@ static size_t read_metadata(AV1Decoder *pbi, const uint8_t *data, size_t sz,
     return 0;
   }
   const OBU_METADATA_TYPE metadata_type = (OBU_METADATA_TYPE)type_value;
-  if (metadata_type == 0 || metadata_type >= 6) {
-    // If metadata_type is reserved for future use or a user private value,
-    // ignore the entire OBU and just check trailing bits.
+  if (metadata_type == 0 ||
+      (metadata_type >= 6 &&
+       metadata_type != OBU_METADATA_TYPE_USER_DATA_UNREGISTERED)) {
+    // If metadata_type is reserved for future use or a user private value
+    // (excluding METADATA_TYPE_USER_DATA_UNREGISTERED), ignore the entire OBU
+    // and just check trailing bits.
     if (get_last_nonzero_byte(data + type_length, sz - type_length) == 0) {
       pbi->error.error_code = AOM_CODEC_CORRUPT_FRAME;
       return 0;
@@ -824,6 +848,13 @@ static size_t read_metadata(AV1Decoder *pbi, const uint8_t *data, size_t sz,
       pbi->error.error_code = AOM_CODEC_CORRUPT_FRAME;
       return 0;
     }
+    return sz;
+  } else if (metadata_type == OBU_METADATA_TYPE_USER_DATA_UNREGISTERED) {
+    // Payload size per spec: obu_payload - Leb128Bytes(metadata_type) - 1
+    // (trailing bit). So payload_sz = sz - type_length - 1.
+    const size_t payload_sz = sz - type_length - 1;
+    read_metadata_user_data_unregistered(pbi, data + type_length, payload_sz,
+                                         has_obu_extension_header);
     return sz;
   }
 

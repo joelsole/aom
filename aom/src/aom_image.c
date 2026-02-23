@@ -403,6 +403,11 @@ int aom_img_add_metadata(aom_image_t *img, uint32_t type, const uint8_t *data,
        type == OBU_METADATA_TYPE_TIMECODE)) {
     return -1;
   }
+  // METADATA_TYPE_USER_DATA_UNREGISTERED : payload is uuid_iso_iec_11578
+  // (16 bytes) followed by user_data_payload_byte[].
+  if (type == OBU_METADATA_TYPE_USER_DATA_UNREGISTERED && sz < 16) {
+    return -1;
+  }
   aom_metadata_t *metadata =
       aom_img_metadata_alloc(type, data, sz, insert_flag);
   if (!metadata) return -1;

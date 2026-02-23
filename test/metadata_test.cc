@@ -68,6 +68,16 @@ const size_t kMetadataObuSizeCll = 8;
 const uint8_t kMetadataObuCll[kMetadataObuSizeCll] = { 0x2A, 0x06, 0x01, 0xB5,
                                                        0x01, 0x02, 0x03, 0x80 };
 
+// METADATA_TYPE_USER_DATA_UNREGISTERED (CWG-G007): 16-byte UUID + payload.
+const size_t kMetadataUserDataUnregisteredUuidSize = 16;
+const size_t kMetadataUserDataUnregisteredPayloadSize = 20;  // 16 UUID + 4
+const uint8_t kMetadataPayloadUserDataUnregistered
+    [kMetadataUserDataUnregisteredPayloadSize] = {
+  0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
+  0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff,  // UUID
+  0xca, 0xfe, 0xba, 0xbe  // user_data_payload_byte
+};
+
 #if !CONFIG_REALTIME_ONLY
 class MetadataEncodeTest
     : public ::libaom_test::CodecTestWithParam<libaom_test::TestMode>,
@@ -123,6 +133,13 @@ class MetadataEncodeTest
                                    kMetadataPayloadCll, kMetadataPayloadSizeCll,
                                    AOM_MIF_KEY_FRAME),
               0);
+
+    ASSERT_EQ(aom_img_add_metadata(current_frame,
+                                  OBU_METADATA_TYPE_USER_DATA_UNREGISTERED,
+                                  kMetadataPayloadUserDataUnregistered,
+                                  kMetadataUserDataUnregisteredPayloadSize,
+                                  AOM_MIF_ANY_FRAME),
+              0);
   }
 
   void FramePktHook(const aom_codec_cx_pkt_t *pkt) override {
@@ -156,7 +173,7 @@ class MetadataEncodeTest
 
     ASSERT_NE(img.metadata, nullptr);
 
-    ASSERT_EQ(img.metadata->sz, is_key_frame ? 4 : 2);
+    ASSERT_EQ(img.metadata->sz, is_key_frame ? 5u : 3u);
 
     aom_metadata_t *metadata = img.metadata->metadata_array[0];
     ASSERT_EQ(metadata->type, OBU_METADATA_TYPE_ITUT_T35);
@@ -193,6 +210,14 @@ class MetadataEncodeTest
                        kMetadataPayloadSizeCll),
                 0);
     }
+    // USER_DATA_UNREGISTERED is last (added after T35, T35Two, and key-only).
+    const size_t user_data_idx = is_key_frame ? 4u : 2u;
+    metadata = img.metadata->metadata_array[user_data_idx];
+    ASSERT_EQ(metadata->type, OBU_METADATA_TYPE_USER_DATA_UNREGISTERED);
+    ASSERT_EQ(metadata->sz, kMetadataUserDataUnregisteredPayloadSize);
+    EXPECT_EQ(memcmp(kMetadataPayloadUserDataUnregistered, metadata->payload,
+                     kMetadataUserDataUnregisteredPayloadSize),
+              0);
   }
 
  private:
@@ -463,6 +488,43 @@ TEST(MetadataTest, AddLayerSpecificMetadataToImageNotAllowed) {
           kMetadataPayloadSizeT35,
           (aom_metadata_insert_flags_t)(AOM_MIF_ANY_FRAME_LAYER_SPECIFIC)),
       -1);
+  aom_img_metadata_array_free(image.metadata);
+}
+
+TEST(MetadataTest, AddUserDataUnregisteredMetadataPayloadTooSmall) {
+  aom_image_t image;
+  image.metadata = nullptr;
+
+  // METADATA_TYPE_USER_DATA_UNREGISTERED requires at least 16 bytes (UUID).
+  const uint8_t short_payload[15] = { 0 };
+  ASSERT_EQ(aom_img_add_metadata(&image,
+                                OBU_METADATA_TYPE_USER_DATA_UNREGISTERED,
+                                short_payload, 15, AOM_MIF_ANY_FRAME),
+            -1);
+  ASSERT_EQ(aom_img_add_metadata(&image,
+                                OBU_METADATA_TYPE_USER_DATA_UNREGISTERED,
+                                short_payload, 0, AOM_MIF_ANY_FRAME),
+            -1);
+}
+
+TEST(MetadataTest, AddUserDataUnregisteredMetadata) {
+  aom_image_t image;
+  image.metadata = nullptr;
+
+  ASSERT_EQ(aom_img_add_metadata(&image,
+                                OBU_METADATA_TYPE_USER_DATA_UNREGISTERED,
+                                kMetadataPayloadUserDataUnregistered,
+                                kMetadataUserDataUnregisteredPayloadSize,
+                                AOM_MIF_ANY_FRAME),
+            0);
+  ASSERT_EQ(aom_img_num_metadata(&image), 1u);
+  const aom_metadata_t *metadata = aom_img_get_metadata(&image, 0);
+  ASSERT_NE(metadata, nullptr);
+  ASSERT_EQ(metadata->type, OBU_METADATA_TYPE_USER_DATA_UNREGISTERED);
+  ASSERT_EQ(metadata->sz, kMetadataUserDataUnregisteredPayloadSize);
+  EXPECT_EQ(memcmp(kMetadataPayloadUserDataUnregistered, metadata->payload,
+                   kMetadataUserDataUnregisteredPayloadSize),
+            0);
   aom_img_metadata_array_free(image.metadata);
 }
 
